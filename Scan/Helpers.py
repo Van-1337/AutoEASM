@@ -1,7 +1,9 @@
 from urllib.parse import urlparse
+import ipaddress
 import os
 import shutil
 import re
+import json
 from dataclasses import dataclass
 from datetime import datetime
 import random
@@ -48,7 +50,11 @@ def delete_postleaks_junk(run_dir):
 def create_run_directory(first_domain):
     safe_domain = re.sub(r'[^A-Za-z0-9._-]', '_', first_domain)[:50] or "scan"
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    run_dir = "Logs/" + f"{timestamp}_{safe_domain}"
+    # AUTOEASM_LOG_ROOT overrides the log directory. Anything else stays in Logs/.
+    root = os.environ.get("AUTOEASM_LOG_ROOT", "Logs").replace("\\", "/").strip("/")
+    if not root or ".." in root.split("/") or ":" in root:
+        root = "Logs"
+    run_dir = root + "/" + f"{timestamp}_{safe_domain}"
     os.makedirs(run_dir, exist_ok=True)
     return run_dir
 
@@ -60,6 +66,15 @@ def remove_ansi_escape_codes(text):
 
 def remove_non_links(urls):
     return [url for url in urls if url.startswith(('http://', 'https://'))]
+
+
+def is_ip_address(value):
+    """True when value is an IPv4 or IPv6 address, without a scheme, port or path."""
+    try:
+        ipaddress.ip_address(str(value).strip())
+        return True
+    except ValueError:
+        return False
 
 
 def get_host_from_url(url, remove_port=False, keep_protocol=False):
@@ -212,3 +227,90 @@ def katana_has_jsluice():
         return None
     with open(path, "rb") as f:
         return b"gotreesitter" in f.read()
+
+
+def mark_stage(stage_id, state="start"):
+    """Console marker for a scan stage. state is start, done or skip."""
+    print(f"[stage] {state} {stage_id}", flush=True)
+
+
+def _debug_preview(items, limit=12):
+    rows = list(items)
+    shown = [str(item) for item in rows[:limit]]
+    extra = len(rows) - len(shown)
+    if extra > 0:
+        shown.append(f"... {extra} more")
+    return "\n".join(shown) if shown else "(none)"
+
+
+# Log file written by command_exec, and the scan stage that produced it.
+_TOOL_STAGE = {
+    "Subfinder.txt": "discover",
+    "DNSX_bruteforce.txt": "discover",
+    "Ports.txt": "discover",
+    "HTTPX.txt": "http",
+    "CDNcheck.txt": "waf",
+    "Katana.txt": "crawl",
+    "URO.txt": "crawl",
+    "NucleiDeps.jsonl": "deps",
+    "NucleiTokens.txt": "nuclei",
+    "NucleiConfig.txt": "nuclei",
+    "NucleiDefault.txt": "nuclei",
+    "NucleiDAST.txt": "nuclei",
+    "NucleiSubdomainsTakeover.txt": "takeover",
+    "Feroxbuster.txt": "fuzz",
+    "Byp4xx.txt": "bypass",
+}
+
+
+def _emit_popup(stage, utility, output):
+    """One machine-readable line for a tool result. It is not part of the report."""
+    payload = json.dumps({"stage": stage, "utility": utility, "output": output}, ensure_ascii=False)
+    print("[debug] " + payload, flush=True)
+
+
+def popup_tool(filename, result):
+    stage = _TOOL_STAGE.get(filename)
+    if not stage:
+        return
+    utility = filename.rsplit(".", 1)[0].replace("_", " ")
+    if result == "-":
+        output = "command failed"
+    else:
+        output = f"{len(result)} lines\n" + _debug_preview(result)
+    _emit_popup(stage, utility, output)
+
+
+def debug_tool(name, command, result, log_path):
+    """One external utility run. Recorded only when -debug is on."""
+    if "-dbg" not in Global.Flags:
+        return
+    if result == "-":
+        got = "The command failed. The error is in the console above this step."
+    else:
+        got = f"{len(result)} lines\n" + _debug_preview(result)
+        if len(result) > 12:
+            got += f"\nFull output: {log_path}"
+    Global.DebugStages.append({
+        "stage": name,
+        "kind": "tool",
+        "command": command,
+        "got": got,
+        "forwarded": "",
+    })
+
+
+def debug_handoff(stage, items, label):
+    """What this step left for the rest of the scan."""
+    rows = list(items)
+    preview = _debug_preview(rows, 20)
+    _emit_popup(stage, label, f"{len(rows)}\n{preview}")
+    if "-dbg" not in Global.Flags:
+        return
+    Global.DebugStages.append({
+        "stage": stage,
+        "kind": "handoff",
+        "command": "",
+        "got": f"{len(rows)} {label}",
+        "forwarded": preview,
+    })

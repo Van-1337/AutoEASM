@@ -1,6 +1,7 @@
 from Global import Flags, Threads
 import Global
 from Scan.CommandRun import command_exec
+from Scan.Helpers import get_host_from_url
 from urllib.parse import urlparse, urljoin
 import json
 import os
@@ -704,55 +705,87 @@ def _cdn_npm_name(name):
     return name
 
 
-def _add_js_package(packages, url_map, name, version, url):
+def _on_target(url):
+    host = get_host_from_url(url, remove_port=True).lower()
+    if not host:
+        return False
+    names = set()
+    for domain in Global.Domains:
+        if domain:
+            names.add(domain.lower())
+    for asset in list(Global.HTTPAssets) + list(Global.AssetsWithWAF):
+        asset_host = get_host_from_url(asset, remove_port=True).lower()
+        if asset_host:
+            names.add(asset_host)
+    return any(host == name or host.endswith("." + name) for name in names)
+
+
+def _add_js_package(packages, url_map, name, version, where):
     pin = _pinned_version(version)
     if not name or not pin or pin.count(".") < 2:
         return
     key = (name, pin)
-    if key in url_map:
+    current = url_map.get(key)
+    # The report column is the page on the scanned host that references the
+    # library. A CDN or third-party script URL is only kept when no such page
+    # was seen. A host page replaces a CDN link already stored for this version.
+    if current is None:
+        url_map[key] = where
+        packages.append({"package": {"name": name, "version": pin, "ecosystem": "npm"}})
         return
-    url_map[key] = url
-    packages.append({"package": {"name": name, "version": pin, "ecosystem": "npm"}})
+    if _on_target(where) and not _on_target(current):
+        url_map[key] = where
+
+
+def _note_js_url(packages, url_map, library_url, where):
+    for regex, remap in _js_cdn_res:
+        match = regex.search(library_url)
+        if match:
+            name = _cdn_npm_name(match.group(1)) if remap else match.group(1)
+            _add_js_package(packages, url_map, name, match.group(2), where)
+            return
+    boot = _bootstrapcdn_re.search(library_url) or _aspnet_bootstrap_re.search(library_url)
+    if boot:
+        _add_js_package(packages, url_map, "bootstrap", boot.group(1), where)
+        return
+    jqueryui = _aspnet_jqueryui_re.search(library_url)
+    if jqueryui:
+        _add_js_package(packages, url_map, "jquery-ui", jqueryui.group(1), where)
+        return
+    file_match = _js_filename_re.search(library_url)
+    if file_match:
+        name = _JS_FILENAME_LIBS[file_match.group(1).lower()]
+        ver = f"{file_match.group(2)}.{file_match.group(3)}.{file_match.group(4)}"
+        _add_js_package(packages, url_map, name, ver, where)
+        return
+    dir_match = _js_verdir_re.search(library_url)
+    if dir_match:
+        name = _JS_FILENAME_LIBS[dir_match.group(2).lower()]
+        _add_js_package(packages, url_map, name, dir_match.group(1), where)
 
 
 def _packages_from_crawled_urls():
     packages = []
     url_map = {}
     seen = set()
-    for url in list(Global.CrawledURLs) + list(Global.URLsWithWAF) + list(Global.JSlinks) + _script_srcs_from_katana():
+    # Pages first, so the stored location is the host page that mentions the
+    # library rather than the CDN or script address Katana also fetched.
+    for page, src in _script_refs_from_katana():
+        if not src or src in seen:
+            continue
+        seen.add(src)
+        _note_js_url(packages, url_map, src, page)
+    for url in list(Global.CrawledURLs) + list(Global.URLsWithWAF) + list(Global.JSlinks):
         if not url or url in seen:
             continue
         seen.add(url)
-        for regex, remap in _js_cdn_res:
-            match = regex.search(url)
-            if match:
-                name = _cdn_npm_name(match.group(1)) if remap else match.group(1)
-                _add_js_package(packages, url_map, name, match.group(2), url)
-                break
-        else:
-            boot = _bootstrapcdn_re.search(url) or _aspnet_bootstrap_re.search(url)
-            if boot:
-                _add_js_package(packages, url_map, "bootstrap", boot.group(1), url)
-                continue
-            jqueryui = _aspnet_jqueryui_re.search(url)
-            if jqueryui:
-                _add_js_package(packages, url_map, "jquery-ui", jqueryui.group(1), url)
-                continue
-            file_match = _js_filename_re.search(url)
-            if file_match:
-                name = _JS_FILENAME_LIBS[file_match.group(1).lower()]
-                ver = f"{file_match.group(2)}.{file_match.group(3)}.{file_match.group(4)}"
-                _add_js_package(packages, url_map, name, ver, url)
-                continue
-            dir_match = _js_verdir_re.search(url)
-            if dir_match:
-                name = _JS_FILENAME_LIBS[dir_match.group(2).lower()]
-                _add_js_package(packages, url_map, name, dir_match.group(1), url)
+        _note_js_url(packages, url_map, url, url)
     return packages, url_map
 
 
-def _script_srcs_from_katana():
-    urls = []
+def _script_refs_from_katana():
+    """(page, absolute script or stylesheet URL) from Katana response bodies."""
+    refs = []
     src_re = re.compile(r"""<(?:script[^>]+src|link[^>]+href)=["']([^"']+)["']""", re.I)
     for name in ("Katana.jsonl", "Katana_WAF.jsonl"):
         path = os.path.join(Global.RunDir, name)
@@ -773,10 +806,10 @@ def _script_srcs_from_katana():
                     if not body or not page:
                         continue
                     for src in src_re.findall(body):
-                        urls.append(urljoin(page, src))
+                        refs.append((page, urljoin(page, src)))
         except OSError:
             pass
-    return urls
+    return refs
 
 
 def _scan_js_cdn_cves(allowed_severities):

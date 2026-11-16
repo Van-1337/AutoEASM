@@ -31,6 +31,8 @@ def get_host_scan_commands(hosts_pair):  # Suggested manual scan commands for a 
 
 
 def CreateReport(report_name="Report", auto_increment=False):
+    from Scan.Helpers import mark_stage
+    mark_stage("report", "start")
     print("[*] Report creation...")
     prepath = "/app/output/" if "--docker" in Flags else ""
     if auto_increment:
@@ -49,6 +51,7 @@ def CreateReport(report_name="Report", auto_increment=False):
     if "-do" not in Flags and "--docker" not in Flags:
         file_path = os.path.abspath(report_name+".html")
         webbrowser.open(f"file://{file_path}")
+    mark_stage("report", "done")
 
 
 def get_report_start():
@@ -162,6 +165,8 @@ def get_report_start():
         <button class="tablink" onclick="openTab(event, 'Postleaks')">Postman leaks</button>
         <button class="tablink" onclick="openTab(event, 'Leakix')">Leakix results</button>
 """
+    if '-dbg' in Flags:
+        report_start += """        <button class="tablink" onclick="openTab(event, 'Debug')">Debug</button>\n"""
     if '-q' in Flags:
         report_start += """        <button class="tablink" onclick="openTab(event, 'QualysWAS')">Qualys WAS</button>\n"""
     if '-asa' in Flags:
@@ -400,11 +405,16 @@ def get_report_content():
         count = 0
         for HTTP_code in FuzzedDirectories:
             if FuzzedDirectories[HTTP_code]:
-                fuzzing_text += f"<br><h3>Endpoints with {HTTP_code} code</h3><br>\n<p>\n"
+                # 401, 403 and 405 stay closed until the heading is clicked.
+                collapsed = str(HTTP_code).startswith("4")
+                if collapsed:
+                    fuzzing_text += f"<details><summary>Endpoints with {HTTP_code} code</summary>\n<p>\n"
+                else:
+                    fuzzing_text += f"<br><h3>Endpoints with {HTTP_code} code</h3><br>\n<p>\n"
                 for endpoint in FuzzedDirectories[HTTP_code]:
                     fuzzing_text += f"<a href=\"{endpoint}\">{endpoint}</a><br>\n"
                     count += 1
-                fuzzing_text += "</p>\n"
+                fuzzing_text += "</p></details>\n" if collapsed else "</p>\n"
         if count == 0:
             fuzzing_text += "No fuzzing results this time :("
         fuzzing_text += "</div>"
@@ -509,6 +519,32 @@ def get_report_content():
         leakix_text += "</div>"
         return leakix_text
 
+    def debug_results():
+        text = """\n\n<div id="Debug" class="tab-content">\n<h2>Debug</h2><br>\n"""
+        text += "<p>Each block is one step. <b>Got</b> is what that step returned. " \
+                "<b>Passed on</b> is what the next step received. Utility blocks also keep the command " \
+                "and the first lines of its output. The full output stays in the log file named in the block.</p>\n"
+        if not Global.DebugStages:
+            text += "No debug records were collected.<br>\n</div>"
+            return text
+        for item in Global.DebugStages:
+            title = escape(item.get("stage", ""))
+            kind = item.get("kind") or ""
+            if kind == "tool":
+                title += " — utility"
+            elif kind == "handoff":
+                title += " — passed on"
+            text += f"<details><summary>{title}</summary>\n"
+            if item.get("command"):
+                text += f"<p><b>Command</b></p><pre>{escape(item['command'])}</pre>\n"
+            if item.get("got"):
+                text += f"<p><b>Got</b></p><pre>{escape(item['got'])}</pre>\n"
+            if item.get("forwarded"):
+                text += f"<p><b>Passed on</b></p><pre>{escape(item['forwarded'])}</pre>\n"
+            text += "</details>\n"
+        text += "</div>"
+        return text
+
     def qualys_results():
         qualys_text = """\n\n<div id="QualysWAS" class="tab-content">\n<h2>Qualys WAS sync</h2><br>\n"""
         if Global.QualysWASResults:
@@ -534,6 +570,8 @@ def get_report_content():
 
     report_content = overview() + found_services() + found_assets() + nuclei_findings() + fuzzing_results()\
         + bypass403_results() + host_manipulation() + dependency_check() + social_media_bypass() + postleaks_results() + leakix_results()
+    if '-dbg' in Flags:
+        report_content += debug_results()
     if '-q' in Flags:
         report_content += qualys_results()
     if '-asa' in Flags:

@@ -1,39 +1,79 @@
 from Global import Flags
 import Global
 from Scan.Helpers import remove_ansi_escape_codes, katana_has_jsluice
+import os
 import subprocess
 import sys
 import time
 
 
-def command_exec(command, filename, input_data=None, filter_ansi=False):
-    command = f'({command}) > {Global.RunDir}/{filename}'
-    interrupted = False
-    result = None
+def _kill_process_tree(proc):
+    """Stop a tool and the processes it spawned. Ctrl+C inside Python does not reach them."""
+    if proc is None or proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        proc.terminate()
     try:
-        result = subprocess.run(command, shell=True, capture_output=True, text=True, input=input_data)
-    except KeyboardInterrupt:
-        print("[!] Command aborted! Press Ctrl+C within the next 5 seconds if you want to exit completely.")
-        time.sleep(5)
-        interrupted = True
-    if interrupted or (result and result.returncode == 0):
-        if not interrupted and result.stdout and '-v' in Flags:
-            print(f"[v] Got additional info in console when executing {command}\n{result.stdout}")
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
 
-        log_path = Global.RunDir + '/' + filename
-        if filter_ansi:
-            with open(log_path, "r+", encoding='utf-8', errors='replace') as output_file:
-                clean_command_output = remove_ansi_escape_codes(output_file.read())
-                output_file.seek(0)
-                output_file.write(clean_command_output)
-                output_file.truncate()
-            return clean_command_output.splitlines()
-        with open(log_path, "r", encoding='utf-8', errors='replace') as output_file:
-            return output_file.read().splitlines()
-    if result:
-        print(f"[e] Error when running this command: {command}")
-        print("[e] Error: " + result.stderr)
-    return "-"
+
+def _read_output_file(log_path, filter_ansi):
+    try:
+        with open(log_path, "r", encoding="utf-8", errors="replace") as output_file:
+            content = output_file.read()
+    except OSError:
+        return []
+    if filter_ansi:
+        content = remove_ansi_escape_codes(content)
+        try:
+            with open(log_path, "w", encoding="utf-8", errors="replace") as output_file:
+                output_file.write(content)
+        except OSError:
+            pass
+    return content.splitlines()
+
+
+def command_exec(command, filename, input_data=None, filter_ansi=False):
+    log_path = Global.RunDir + '/' + filename
+    shell_command = f'({command}) > {log_path}'
+    interrupted = False
+    proc = subprocess.Popen(
+        shell_command, shell=True,
+        stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, encoding="utf-8", errors="replace")
+    try:
+        stdout, stderr = proc.communicate(input=input_data)
+    except KeyboardInterrupt:
+        # One Ctrl+C skips this tool. A second one within 5 seconds leaves command_exec
+        # and the scan loop treats it as a full stop, the same as in the console.
+        _kill_process_tree(proc)
+        print("[!] Command aborted! Press Ctrl+C within the next 5 seconds if you want to exit completely.")
+        try:
+            time.sleep(5)
+        except KeyboardInterrupt:
+            raise
+        interrupted = True
+        stdout, stderr = "", ""
+    if interrupted or proc.returncode == 0:
+        if not interrupted and stdout and '-v' in Flags:
+            print(f"[v] Got additional info in console when executing {shell_command}\n{stdout}")
+        result = _read_output_file(log_path, filter_ansi)
+    else:
+        print(f"[e] Error when running this command: {shell_command}")
+        print("[e] Error: " + (stderr or ""))
+        result = "-"
+    if "-dbg" in Global.Flags:
+        from Scan.Helpers import debug_tool
+        debug_tool(filename, command, result, log_path)
+    from Scan.Helpers import popup_tool
+    popup_tool(filename, result)
+    return result
 
 
 def check_installed_tools():

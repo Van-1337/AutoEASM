@@ -8,7 +8,7 @@ FlagAliases = {
     "-domain": "-d", "-file": "-f", "-report": "-o",
     "-load": "-ll", "-deep": "-ld", "-rate": "-rl", "-exclude": "-ex",
     "-all-ports": "-sa", "-scan-waf": "-waf", "-templates": "-tem", "-wordlist": "-sw", "-user-agent": "-ua",
-    "-ip": "-i", "-verbose": "-v", "-markdown": "-md", "-no-open": "-do",
+    "-ip": "-i", "-verbose": "-v", "-markdown": "-md", "-debug": "-dbg", "-no-open": "-do",
     "-no-subdomains": "-ds", "-no-vulns": "-dn", "-no-takeover": "-dt", "-no-params": "-dd",
     "-no-crawl": "-dc", "-no-dirs": "-df", "-no-bypass": "-db", "-no-waf": "-dw",
     "-no-inactive": "-di", "-no-social": "-dm", "-no-postman": "-dp", "-no-leakix": "-dl",
@@ -31,6 +31,7 @@ OPTIONAL FLAGS:
 -report <file> - name of the final report file. Caution, the file will be overwritten if it already exists!
 -markdown - additionally generate the report in Markdown (.md) format (the HTML report is always generated)
 -verbose - verbose output
+-debug - add a Debug tab to the report: each utility's command, what it returned, and what the scan passed to the next step
 -load <number> - internet load level, affects the number of threads in utilities. Number: 1-3, 1 - minimum load, 3 - maximum, Default: 2
 -deep <number> - how deep to look: more findings, much more time. Number: 1-4, 1 - fastest, 4 - most findings, Default: 2
 -exclude <host> - host to exclude from scanning. Exact name, this parameter can be repeated
@@ -212,6 +213,7 @@ QualysDistributionUuids = os.environ.get("QUALYS_DISTRIBUTION_UUIDS", "")  # Ove
 # avoid spamming admins; set QUALYS_SCAN_SENDMAIL=true to let Qualys send it.
 QualysScanSendMail = os.environ.get("QUALYS_SCAN_SENDMAIL", "false").lower() == "true"
 QualysWASResults = []  # List of QualysWebAppResult records, shown in the report
+DebugStages = []  # Filled only with -debug. Each item: stage, kind (tool|handoff), command, got, forwarded
 
 # ---AWS Security Agent integration (enabled with the -asa flag). Uses the default boto3 credential chain---
 SecurityAgentRegion = os.environ.get("SECURITY_AGENT_REGION", "") or os.environ.get("AWS_REGION", "") or "us-east-1"

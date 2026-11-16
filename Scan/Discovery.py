@@ -3,7 +3,6 @@ from Global import (
     Subfinder_command, Naabu_command, DNSX_Naabu_command, DNSX_bruteforce_command, HTTPX_command,
 )
 import Global
-import subprocess
 import sys
 import re
 import os
@@ -117,19 +116,14 @@ def launch_subfinder_dnsx_naabu(scan_subdomains, console_output=True):
                 print("[*] Searching subdomains...")
             if '-v' in Flags:
                 print("[v] Executing command: " + Subfinder_command)
-            result = subprocess.run(Subfinder_command, shell=True, capture_output=True, text=True,
-                                    input='\n'.join(get_domains_for_enumeration()) + '\n')
-
-            if result.returncode == 0:
-                Global.RawSubdomains.extend(result.stdout.splitlines())
-                Global.RawSubdomains = [x for x in Global.RawSubdomains if x not in Global.ExcludedHosts]
-                bruteforce_subdomains(console_output)
-                input_data = '\n'.join(Global.RawSubdomains) + '\n' + '\n'.join(Global.Domains) + '\n'
-            else:
-                print("[e] Error when running Subfinder utility:")
-                print("[e] Command: " + Subfinder_command)
-                print("[e] Error: " + result.stderr)
+            # command_exec so Ctrl+C skips subfinder instead of ending the whole scan
+            lines = command_exec(Subfinder_command, "Subfinder.txt",
+                                 '\n'.join(get_domains_for_enumeration()) + '\n')
+            if lines == "-":
                 sys.exit(1)
+            Global.RawSubdomains.extend([x for x in lines if x and x not in Global.ExcludedHosts])
+            bruteforce_subdomains(console_output)
+            input_data = '\n'.join(Global.RawSubdomains) + '\n' + '\n'.join(Global.Domains) + '\n'
         else:
             Global.RawSubdomains.extend(Global.Domains)
             Global.RawSubdomains = [x for x in Global.RawSubdomains if x not in Global.ExcludedHosts]
@@ -145,15 +139,11 @@ def launch_subfinder_dnsx_naabu(scan_subdomains, console_output=True):
 
     if '-v' in Flags:
         print("[v] Executing command: " + command)
-    result = subprocess.run(command, shell=True, capture_output=True, text=True, input=input_data)
-
-    if result.returncode == 0:
-        Global.Services.extend(result.stdout.splitlines())
-        Global.Services = list(dict.fromkeys(Global.Services))
-        if '-ba' in Flags or '-bw' in Flags or '-bf' in Flags:
-            Global.Services = [s for s in Global.Services if not s.startswith('localhost.')]
-    else:
-        print("[e] Error when running Subfinder, DNSX or Naabu utilities:")
-        print("[e] Command: " + command)
-        print("[e] Error: " + result.stderr)
+    # Same skip path as the other tools: one Ctrl+C aborts naabu and the scan continues.
+    lines = command_exec(command, "Ports.txt", input_data)
+    if lines == "-":
         sys.exit(1)
+    Global.Services.extend([x for x in lines if x])
+    Global.Services = list(dict.fromkeys(Global.Services))
+    if '-ba' in Flags or '-bw' in Flags or '-bf' in Flags:
+        Global.Services = [s for s in Global.Services if not s.startswith('localhost.')]

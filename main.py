@@ -4,7 +4,7 @@ from ReportCreation import CreateReport
 import sys
 import os
 import Scan.Control
-from Scan.Helpers import get_host_from_url
+from Scan.Helpers import get_host_from_url, is_ip_address
 
 
 if __name__ == '__main__':
@@ -166,7 +166,7 @@ if __name__ == '__main__':
                 or sys.argv[i] == "-dc" or sys.argv[i] == "-db" or sys.argv[i] == "-dm" or sys.argv[i] == "-dt"\
                 or sys.argv[i] == "-dw" or sys.argv[i] == "-di" or sys.argv[i] == "-daff" or sys.argv[i] == "-dh"\
                 or sys.argv[i] == "--docker" or sys.argv[i] == "-i" or sys.argv[i] == "-q" or sys.argv[i] == "-asa" or sys.argv[i] == "-ba" or sys.argv[i] == "-bw"\
-                or sys.argv[i] == "-bf" or sys.argv[i] == "-bb" or sys.argv[i] == "-dst" or sys.argv[i] == "-dcf":
+                or sys.argv[i] == "-bf" or sys.argv[i] == "-bb" or sys.argv[i] == "-dst" or sys.argv[i] == "-dcf" or sys.argv[i] == "-dbg":
             Flags.append(sys.argv[i])
         else:
             print(f"Unknown flag: {sys.argv[i]}. Use -h to get help menu")
@@ -174,6 +174,12 @@ if __name__ == '__main__':
     if not Domains:
         print("No domains to scan. Specify -domain or -file. Use -help to see all flags")
         sys.exit(0)
+    if '-i' in Flags:
+        not_ips = [host for host in Domains if not is_ip_address(host)]
+        if not_ips:
+            print("IP mode (-ip) scans addresses only. These are not IP addresses: " + ", ".join(not_ips))
+            print("Remove -ip to scan domain names, or pass addresses like 203.0.113.10.")
+            sys.exit(1)
     if Global.LeakixAPIKey == "CHANGEME" and '-dl' not in Flags:
         Flags.append('-dl')
         if "--docker" in Flags:
