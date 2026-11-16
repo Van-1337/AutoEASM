@@ -115,6 +115,11 @@ def get_report_start():
             margin-bottom: 10px;
             line-height: 1.6;
         }
+        .tab-content h3,
+        .tab-content summary.endpoint-heading {
+            font-size: 1.17em;
+            font-weight: bold;
+        }
         table.dep-cves {
             border-collapse: collapse;
             width: 100%;
@@ -408,7 +413,7 @@ def get_report_content():
                 # 401, 403 and 405 stay closed until the heading is clicked.
                 collapsed = str(HTTP_code).startswith("4")
                 if collapsed:
-                    fuzzing_text += f"<details><summary>Endpoints with {HTTP_code} code</summary>\n<p>\n"
+                    fuzzing_text += f"<details><summary class=\"endpoint-heading\">Endpoints with {HTTP_code} code</summary>\n<p>\n"
                 else:
                     fuzzing_text += f"<br><h3>Endpoints with {HTTP_code} code</h3><br>\n<p>\n"
                 for endpoint in FuzzedDirectories[HTTP_code]:
